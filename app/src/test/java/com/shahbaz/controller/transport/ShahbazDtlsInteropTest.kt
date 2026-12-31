@@ -153,7 +153,6 @@ class ShahbazDtlsInteropTest {
             "dhm_file=${dhParams.absolutePath}",
             "cookies=1",
             "exchanges=1",
-            "dtls_mtu=1200",
         ).redirectErrorStream(true).redirectOutput(log).start()
 
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
