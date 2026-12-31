@@ -14,6 +14,12 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
+    packaging {
+        resources {
+            // Keep one copy of upstream license/notice metadata in the APK.
+            pickFirsts += setOf("META-INF/LICENSE.md", "META-INF/NOTICE.md")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -22,13 +28,6 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-    }
-}
-
-packaging {
-    resources {
-        // Keep one copy of the upstream license/notice metadata in the APK.
-        pickFirsts += setOf("META-INF/LICENSE.md", "META-INF/NOTICE.md")
     }
 }
 

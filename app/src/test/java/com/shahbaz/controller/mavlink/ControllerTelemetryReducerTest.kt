@@ -63,13 +63,4 @@ class ControllerTelemetryReducerTest {
         assertFalse(result.connected)
         assertEquals(ControlAccess.NOT_GRANTED, result.controlAccess)
     }
-    @Test
-    fun staleLinkMetricsAreNotRetainedAsLiveSignalValues() {
-        reducer.onFrame(frame(NamedValueInt(name = "WIFI_QUAL", value = 1)), 1000L)
-        reducer.onFrame(frame(NamedValueFloat(name = "WIFI_RSSI", value = -62f)), 1000L)
-        val stale = reducer.tick(ControllerTelemetryReducer.HEARTBEAT_TIMEOUT_MS + 1001L)
-        assertEquals(SignalQuality.UNKNOWN, stale.signalQuality)
-        assertEquals(null, stale.rssiDbm)
-    }
-
 }

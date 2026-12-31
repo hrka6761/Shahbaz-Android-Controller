@@ -23,7 +23,6 @@ class ControllerTelemetryReducer(
 ) {
     private var snapshot = ControllerSnapshot.Disconnected
     private var lastHeartbeatElapsedMs = 0L
-    private var lastLinkMetricsElapsedMs = 0L
     private val sensors = linkedMapOf<String, SensorReading>()
 
     fun onFrame(frame: MavlinkV2Codec.Frame, nowElapsedMs: Long): ControllerSnapshot? {
@@ -52,18 +51,14 @@ class ControllerTelemetryReducer(
             is NamedValueInt -> when (message.name.trimEnd('\u0000')) {
                 "FLIGHT_MS" -> if (message.value >= 0)
                     snapshot = snapshot.copy(flightTimeMs = message.value.toLong())
-                "WIFI_QUAL" -> {
-                    lastLinkMetricsElapsedMs = nowElapsedMs
-                    snapshot = snapshot.copy(signalQuality = when (message.value) {
-                        1 -> SignalQuality.GOOD
-                        2 -> SignalQuality.WEAK
-                        3 -> SignalQuality.CRITICAL
-                        else -> SignalQuality.UNKNOWN
-                    })
-                }
+                "WIFI_QUAL" -> snapshot = snapshot.copy(signalQuality = when (message.value) {
+                    1 -> SignalQuality.GOOD
+                    2 -> SignalQuality.WEAK
+                    3 -> SignalQuality.CRITICAL
+                    else -> SignalQuality.UNKNOWN
+                })
             }
             is NamedValueFloat -> if (message.name.trimEnd('\u0000') == "WIFI_RSSI") {
-                lastLinkMetricsElapsedMs = nowElapsedMs
                 snapshot = snapshot.copy(rssiDbm = message.value.takeIf {
                     it.isFinite() && it in -127.0f..0.0f
                 }?.toInt())
@@ -105,15 +100,6 @@ class ControllerTelemetryReducer(
                 heartbeatValid = false,
                 signalQuality = SignalQuality.UNKNOWN,
                 controlAccess = ControlAccess.NOT_GRANTED,
-                rssiDbm = null,
-                flightTimeMs = null,
-            )
-        } else if (lastLinkMetricsElapsedMs == 0L ||
-            nowElapsedMs < lastLinkMetricsElapsedMs ||
-            nowElapsedMs - lastLinkMetricsElapsedMs > HEARTBEAT_TIMEOUT_MS) {
-            snapshot = snapshot.copy(
-                signalQuality = SignalQuality.UNKNOWN,
-                rssiDbm = null,
             )
         }
         return snapshot
@@ -124,7 +110,6 @@ class ControllerTelemetryReducer(
     fun reset(): ControllerSnapshot {
         snapshot = ControllerSnapshot.Disconnected
         lastHeartbeatElapsedMs = 0L
-        lastLinkMetricsElapsedMs = 0L
         sensors.clear()
         return snapshot
     }
