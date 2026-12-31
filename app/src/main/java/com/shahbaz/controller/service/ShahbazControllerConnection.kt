@@ -5,12 +5,15 @@ import android.os.SystemClock
 import com.divpundir.mavlink.api.MavBitmaskValue
 import com.divpundir.mavlink.api.MavEnumValue
 import com.divpundir.mavlink.definitions.common.CommandLong
+import com.divpundir.mavlink.definitions.common.ManualControl
 import com.divpundir.mavlink.definitions.common.MavCmd
 import com.divpundir.mavlink.definitions.common.Timesync
 import com.divpundir.mavlink.definitions.minimal.Heartbeat
 import com.shahbaz.controller.domain.ControllerSnapshot
 import com.shahbaz.controller.mavlink.ControllerTelemetryReducer
 import com.shahbaz.controller.mavlink.MavlinkV2Codec
+import com.shahbaz.controller.mavlink.MavlinkTxSequenceExtender
+import com.shahbaz.controller.mavlink.ManualControlAxes
 import com.shahbaz.controller.mavlink.TimesyncEstimator
 import com.shahbaz.controller.network.WifiCredentials
 import com.shahbaz.controller.network.WifiSoftApNetwork
@@ -20,6 +23,8 @@ import java.io.Closeable
 import java.net.DatagramSocket
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** A serialized DTLS/MAVLink executor. The client starts in observer mode. */
 class ShahbazControllerConnection(context: Context, private val listener: Listener) : Closeable {
@@ -29,6 +34,8 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
         fun onConnected()
         fun onDisconnected(reason: String?)
         fun onClockEstimate(estimate: TimesyncEstimator.Estimate)
+        fun onManualControlState(enabled: Boolean, reason: String?)
+        fun onManualControlSent(probeId: Long, appTxUs: Long)
     }
 
     private val appContext = context.applicationContext
@@ -39,6 +46,10 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
     private val reducer = ControllerTelemetryReducer()
     private val timesync = TimesyncEstimator()
     private val claimRequested = AtomicBoolean(false)
+    private val txSequenceExtender = MavlinkTxSequenceExtender()
+    private val manualControlRequest = AtomicInteger(0)
+    private val manualControlEnabled = AtomicBoolean(false)
+    private val manualControlAxes = AtomicReference(ManualControlAxes.NeutralAltitudeHold)
     @Volatile private var session: ShahbazDtlsClient.Session? = null
     @Volatile private var network: WifiSoftApNetwork? = null
     @Volatile private var credentials: WifiCredentials? = null
@@ -77,6 +88,18 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
         if (running.get() && session != null) claimRequested.set(true)
     }
 
+    /** Manual packets are not sent until a separate, explicit enable action. */
+    fun setManualControlEnabled(enabled: Boolean) {
+        if (running.get()) {
+            manualControlRequest.set(if (enabled) MANUAL_REQUEST_ENABLE else MANUAL_REQUEST_DISABLE)
+        }
+    }
+
+    /** Update normalized axes; the single I/O loop samples them at 20 Hz. */
+    fun updateManualControl(axes: ManualControlAxes) {
+        manualControlAxes.set(axes)
+    }
+
     private fun establishDtls(socket: DatagramSocket) {
         if (!running.get()) {
             socket.close()
@@ -105,15 +128,19 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
     private fun communicationLoop(secure: ShahbazDtlsClient.Session) {
         var nextHeartbeatNs = 0L
         var nextTimesyncNs = 0L
+        var nextManualControlNs = 0L
         while (running.get() && !Thread.currentThread().isInterrupted) {
             val nowNs = SystemClock.elapsedRealtimeNanos()
             if (nowNs >= nextHeartbeatNs) {
-                secure.send(codec.encode(gcsHeartbeat()))
+                sendMessage(secure, gcsHeartbeat())
                 nextHeartbeatNs = nowNs + HEARTBEAT_INTERVAL_NS
             }
             if (nowNs >= nextTimesyncNs) {
                 if (timesync.registerRequest(nowNs)) {
-                    secure.send(codec.encode(Timesync(tc1 = 0L, ts1 = nowNs, targetSystem = 1u, targetComponent = 1u)))
+                    sendMessage(
+                        secure,
+                        Timesync(tc1 = 0L, ts1 = nowNs, targetSystem = 1u, targetComponent = 1u),
+                    )
                 }
                 nextTimesyncNs = nowNs + TIMESYNC_INTERVAL_NS
             }
@@ -126,7 +153,7 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
                     confirmation = 0u,
                     param1 = 1.0f,
                 )
-                secure.send(codec.encode(claim))
+                sendMessage(secure, claim)
             }
 
             val datagram = secure.receive(RECEIVE_TIMEOUT_MS)
@@ -142,10 +169,74 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
                     reducer.onFrame(frame, receiveMs)?.let(listener::onSnapshot)
                 }
             }
-            listener.onSnapshot(reducer.tick(SystemClock.elapsedRealtime()))
+            val current = reducer.tick(SystemClock.elapsedRealtime())
+            listener.onSnapshot(current)
+            processManualControlRequests(secure, current)
+
+            if (manualControlEnabled.get() && nowNs >= nextManualControlNs) {
+                if (!current.connected || !current.heartbeatValid ||
+                    current.controlAccess != com.shahbaz.controller.domain.ControlAccess.OWNER) {
+                    manualControlEnabled.set(false)
+                    listener.onManualControlState(false, "مالکیت یا Heartbeat معتبر از دست رفت")
+                } else {
+                    sendManualControl(secure, manualControlAxes.get())
+                    nextManualControlNs = nowNs + MANUAL_CONTROL_INTERVAL_NS
+                }
+            }
         }
+        manualControlEnabled.set(false)
+        manualControlRequest.set(0)
         secure.close()
         if (session === secure) session = null
+    }
+
+    private fun processManualControlRequests(
+        secure: ShahbazDtlsClient.Session,
+        current: ControllerSnapshot,
+    ) {
+        when (manualControlRequest.getAndSet(0)) {
+            MANUAL_REQUEST_ENABLE -> {
+                if (current.connected && current.heartbeatValid &&
+                    current.controlAccess == com.shahbaz.controller.domain.ControlAccess.OWNER) {
+                    manualControlAxes.set(ManualControlAxes.NeutralAltitudeHold)
+                    manualControlEnabled.set(true)
+                    listener.onManualControlState(true, null)
+                } else {
+                    manualControlEnabled.set(false)
+                    listener.onManualControlState(false, "برای کنترل دستی، اتصال و مالکیت معتبر لازم است")
+                }
+            }
+            MANUAL_REQUEST_DISABLE -> {
+                val wasEnabled = manualControlEnabled.getAndSet(false)
+                if (wasEnabled && current.connected && current.heartbeatValid &&
+                    current.controlAccess == com.shahbaz.controller.domain.ControlAccess.OWNER) {
+                    // Neutral axes plus mid-throttle captures the current altitude;
+                    // no further periodic packets are sent after this one.
+                    sendManualControl(secure, ManualControlAxes.NeutralAltitudeHold)
+                }
+                listener.onManualControlState(false, null)
+            }
+        }
+    }
+
+    private fun sendManualControl(
+        secure: ShahbazDtlsClient.Session,
+        axes: ManualControlAxes,
+    ) {
+        val encoded = codec.encodeWithSequence(axes.toMavlink())
+        val extendedSequence = txSequenceExtender.observe(encoded.sequence)
+        val appTxUs = SystemClock.elapsedRealtimeNanos() / 1000L
+        secure.send(encoded.bytes)
+        listener.onManualControlSent(extendedSequence, appTxUs)
+    }
+
+    private fun sendMessage(
+        secure: ShahbazDtlsClient.Session,
+        message: com.divpundir.mavlink.api.MavMessage<*>,
+    ) {
+        val encoded = codec.encodeWithSequence(message)
+        txSequenceExtender.observe(encoded.sequence)
+        secure.send(encoded.bytes)
     }
 
     private fun gcsHeartbeat() = Heartbeat(
@@ -162,6 +253,8 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
         credentials?.wipe()
         credentials = null
         timesync.clear()
+        manualControlEnabled.set(false)
+        manualControlRequest.set(0)
         session?.close()
         session = null
         network?.close()
@@ -180,6 +273,8 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
         network?.close()
         network = null
         timesync.clear()
+        manualControlEnabled.set(false)
+        manualControlRequest.set(0)
         executor.shutdownNow()
         listener.onDisconnected(null)
         listener.onSnapshot(reducer.reset())
@@ -188,6 +283,9 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
     companion object {
         private const val HEARTBEAT_INTERVAL_NS = 1_000_000_000L
         private const val TIMESYNC_INTERVAL_NS = 1_000_000_000L
-        private const val RECEIVE_TIMEOUT_MS = 100
+        private const val MANUAL_CONTROL_INTERVAL_NS = 50_000_000L
+        private const val MANUAL_REQUEST_ENABLE = 1
+        private const val MANUAL_REQUEST_DISABLE = 2
+        private const val RECEIVE_TIMEOUT_MS = 10
     }
 }

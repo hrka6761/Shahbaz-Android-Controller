@@ -24,13 +24,19 @@ class MavlinkV2Codec(
         val message: MavMessage<*>,
     )
 
+    data class EncodedPacket(val sequence: UByte, val bytes: ByteArray)
+
     private var nextSequence: Int = 0
 
     @Synchronized
-    fun encode(message: MavMessage<*>): ByteArray {
+    fun encode(message: MavMessage<*>): ByteArray = encodeWithSequence(message).bytes
+
+    @Synchronized
+    fun encodeWithSequence(message: MavMessage<*>): EncodedPacket {
+        val sequence = nextSequence.toUByte()
         val companion = message.instanceCompanion
         val frame = MavRawFrame.createUnsignedV2(
-            nextSequence.toUByte(),
+            sequence,
             systemId,
             componentId,
             companion.id,
@@ -38,7 +44,7 @@ class MavlinkV2Codec(
             companion.crcExtra,
         )
         nextSequence = (nextSequence + 1) and 0xff
-        return frame.rawBytes
+        return EncodedPacket(sequence, frame.rawBytes)
     }
 
     @Throws(IOException::class)
