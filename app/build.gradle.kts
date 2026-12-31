@@ -25,6 +25,13 @@ kotlin {
     }
 }
 
+packaging {
+    resources {
+        // Keep one copy of the upstream license/notice metadata in the APK.
+        pickFirsts += setOf("META-INF/LICENSE.md", "META-INF/NOTICE.md")
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
