@@ -32,11 +32,7 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --licenses >/dev/null
           set -o pipefail
-          "$SDKMANAGER" --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
-          # API 37 platform packages carry a minor version (37.0). AGP compileSdk
-          # resolves the base API hash string, android-37, so provide that alias.
-          test -d "${ANDROID_HOME}/platforms/android-37.0"
-          ln -sfn android-37.0 "${ANDROID_HOME}/platforms/android-37"
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-37" "build-tools;37.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
