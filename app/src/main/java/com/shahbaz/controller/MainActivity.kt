@@ -33,7 +33,6 @@ import com.shahbaz.controller.network.WifiCredentials
 import com.shahbaz.controller.mavlink.ManualControlAxes
 import com.shahbaz.controller.service.ShahbazControllerConnection
 import com.shahbaz.controller.mavlink.FlightCommandFactory
-import com.shahbaz.controller.service.ShahbazControllerConnection
 import com.shahbaz.controller.ui.ControllerStatusScreen
 
 class MainActivity : ComponentActivity(), ShahbazControllerConnection.Listener {
