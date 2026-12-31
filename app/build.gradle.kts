@@ -33,5 +33,10 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    implementation("org.bouncycastle:bctls-jdk18on:1.87")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    implementation("com.divpundir.mavlink:definitions:1.2.15")
+    implementation("com.divpundir.mavlink:connection-core:1.2.15")
+
     testImplementation("junit:junit:4.13.2")
 }
