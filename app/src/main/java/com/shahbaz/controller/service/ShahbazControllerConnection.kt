@@ -11,6 +11,7 @@ import com.divpundir.mavlink.definitions.common.Timesync
 import com.divpundir.mavlink.definitions.minimal.Heartbeat
 import com.shahbaz.controller.domain.ControllerSnapshot
 import com.shahbaz.controller.mavlink.ControllerTelemetryReducer
+import com.shahbaz.controller.mavlink.FlightCommandFactory
 import com.shahbaz.controller.mavlink.MavlinkV2Codec
 import com.shahbaz.controller.mavlink.MavlinkTxSequenceExtender
 import com.shahbaz.controller.mavlink.ManualControlAxes
@@ -42,6 +43,7 @@ class ShahbazControllerConnection(
         fun onClockEstimate(estimate: TimesyncEstimator.Estimate)
         fun onManualControlState(enabled: Boolean, reason: String?)
         fun onManualControlSent(probeId: Long, appTxUs: Long)
+        fun onVehicleCommandStatus(commandId: Int, accepted: Boolean, detail: String)
     }
 
     private val appContext = context.applicationContext
@@ -57,6 +59,7 @@ class ShahbazControllerConnection(
     private val manualControlEnabled = AtomicBoolean(false)
     private val manualControlAxes = AtomicReference(ManualControlAxes.NeutralAltitudeHold)
     private val manualControlRateGate = ManualControlRateGate()
+    private val pendingFlightCommand = AtomicReference<CommandLong?>(null)
     @Volatile private var session: ShahbazDtlsClient.Session? = null
     @Volatile private var network: WifiSoftApNetwork? = null
     @Volatile private var credentials: WifiCredentials? = null
@@ -110,6 +113,18 @@ class ShahbazControllerConnection(
     fun updateManualControl(axes: ManualControlAxes) {
         manualControlAxes.set(axes)
     }
+
+    /** Queues an explicitly user-requested flight command; owner is rechecked on the I/O thread. */
+    fun requestFlightCommand(command: CommandLong): Boolean {
+        if (!running.get() || session == null) return false
+        return pendingFlightCommand.compareAndSet(null, command)
+    }
+
+    fun requestArm(): Boolean = requestFlightCommand(FlightCommandFactory.arm())
+    fun requestDisarm(): Boolean = requestFlightCommand(FlightCommandFactory.disarm())
+    fun requestTakeoff(relativeAltitudeMeters: Float): Boolean =
+        requestFlightCommand(FlightCommandFactory.takeoff(relativeAltitudeMeters))
+    fun requestLand(): Boolean = requestFlightCommand(FlightCommandFactory.land())
 
     private fun establishDtls(socket: DatagramSocket) {
         if (!running.get()) {
@@ -171,12 +186,51 @@ class ShahbazControllerConnection(
                 sendMessage(secure, claim)
             }
 
+            val requestedCommand = pendingFlightCommand.getAndSet(null)
+            if (requestedCommand != null) {
+                val current = reducer.tick(SystemClock.elapsedRealtime())
+                if (ManualControlSafetyPolicy.canTransmit(current)) {
+                    sendMessage(secure, requestedCommand)
+                    listener.onVehicleCommandStatus(
+                        requestedCommand.command.value.toInt(),
+                        accepted = false,
+                        detail = "درخواست ارسال شد؛ منتظر COMMAND_ACK کنترلر",
+                    )
+                } else {
+                    listener.onVehicleCommandStatus(
+                        requestedCommand.command.value.toInt(),
+                        accepted = false,
+                        detail = "فرمان ارسال نشد: مالکیت یا Heartbeat معتبر نیست",
+                    )
+                }
+            }
+
             val datagram = secure.receive(RECEIVE_TIMEOUT_MS)
             if (datagram != null) {
                 val frames = try { codec.decodeDatagram(datagram) } catch (_: Exception) { emptyList() }
                 val receiveNs = SystemClock.elapsedRealtimeNanos()
                 val receiveMs = receiveNs / 1_000_000L
                 for (frame in frames) {
+                    val ack = frame.message as? com.divpundir.mavlink.definitions.common.CommandAck
+                    if (frame.systemId == 1u.toUByte() && frame.componentId == 1u.toUByte() &&
+                        ack != null &&
+                        ack.targetSystem == ControllerTelemetryReducer.GCS_SYSTEM_ID &&
+                        ack.targetComponent == ControllerTelemetryReducer.GCS_COMPONENT_ID) {
+                        val commandId = ack.command.value.toInt()
+                        if (commandId == FlightCommandFactory.ARM_COMMAND.toInt() ||
+                            commandId == FlightCommandFactory.TAKEOFF_COMMAND.toInt() ||
+                            commandId == FlightCommandFactory.LAND_COMMAND.toInt()) {
+                            listener.onVehicleCommandStatus(
+                                commandId,
+                                accepted = ack.result.value.toInt() == 0,
+                                detail = if (ack.result.value.toInt() == 0) {
+                                    "کنترلر درخواست فرمان را پذیرفت"
+                                } else {
+                                    "کنترلر فرمان را رد کرد (result=${ack.result.value})"
+                                },
+                            )
+                        }
+                    }
                     val estimate = (frame.message as? Timesync)?.takeIf { it.tc1 != 0L }?.let {
                         timesync.observeResponse(it.ts1, it.tc1, receiveNs)
                     }
@@ -206,6 +260,7 @@ class ShahbazControllerConnection(
         }
         manualControlEnabled.set(false)
         manualControlRequest.set(0)
+        pendingFlightCommand.set(null)
         secure.close()
         if (session === secure) session = null
     }
@@ -276,6 +331,7 @@ class ShahbazControllerConnection(
         timesync.clear()
         manualControlEnabled.set(false)
         manualControlRequest.set(0)
+        pendingFlightCommand.set(null)
         session?.close()
         session = null
         network?.close()
