@@ -27,7 +27,10 @@ object ShahbazDtlsClient {
         credentials: WifiCredentials,
         socketTransport: SocketDatagramTransport,
     ): Session {
-        credentials.validate().getOrElse { throw IOException(it.message, it) }
+        credentials.validate().getOrElse {
+            credentials.wipe()
+            throw IOException(it.message, it)
+        }
 
         val identityBytes = ("shahbaz:" + credentials.deviceId).toByteArray(Charsets.US_ASCII)
         val pskBytes = ByteArray(credentials.passphrase.size) { credentials.passphrase[it].code.toByte() }
@@ -60,6 +63,7 @@ object ShahbazDtlsClient {
             identity.clear()
             identityBytes.fill(0)
             pskBytes.fill(0)
+            credentials.wipe()
         }
     }
 

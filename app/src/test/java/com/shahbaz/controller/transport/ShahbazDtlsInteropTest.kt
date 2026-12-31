@@ -163,6 +163,7 @@ class ShahbazDtlsInteropTest {
                 return TestServer(process, port, log)
             }
             if (!process.isAlive) {
+                System.err.println("Mbed TLS ssl_server2 exited before bind. Full server log:\\n$output")
                 throw IOException("Mbed TLS test server exited before bind: $output")
             }
             Thread.sleep(25)
