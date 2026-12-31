@@ -62,5 +62,42 @@ class ControllerTelemetryReducerTest {
         val result = reducer.tick(ControllerTelemetryReducer.HEARTBEAT_TIMEOUT_MS + 1001L)
         assertFalse(result.connected)
         assertEquals(ControlAccess.NOT_GRANTED, result.controlAccess)
+    } 
+    @Test
+    fun telemetryCannotEstablishConnectionWithoutFreshHeartbeat() {
+        val altitude = Altitude(altitudeRelative = 9.0f)
+        assertEquals(null, reducer.onFrame(frame(altitude), 1000L))
+        assertEquals(null, reducer.onFrame(frame(NamedValueInt(name = "WIFI_QUAL", value = 3)), 1000L))
+        assertFalse(reducer.current().connected)
+        assertEquals(SignalQuality.UNKNOWN, reducer.current().signalQuality)
     }
+
+    @Test
+    fun telemetryAfterHeartbeatExpiryIsIgnoredUntilNextHeartbeat() {
+        reducer.onFrame(frame(Heartbeat()), 1000L)
+        val expiredAt = 1000L + ControllerTelemetryReducer.HEARTBEAT_TIMEOUT_MS + 1L
+        reducer.tick(expiredAt)
+        assertEquals(null, reducer.onFrame(frame(Altitude(altitudeRelative = 99f)), expiredAt))
+        assertFalse(reducer.current().connected)
+    }
+
+    @Test
+    fun staleLinkMetricsAreClearedEvenWhileHeartbeatRemainsFresh() {
+        reducer.onFrame(frame(Heartbeat()), 1000L)
+        reducer.onFrame(frame(NamedValueInt(name = "WIFI_QUAL", value = 1)), 1100L)
+        reducer.onFrame(frame(NamedValueFloat(name = "WIFI_RSSI", value = -62f)), 1100L)
+        val staleAt = 1100L + ControllerTelemetryReducer.HEARTBEAT_TIMEOUT_MS + 1L
+        val result = reducer.tick(staleAt)
+        assertEquals(SignalQuality.UNKNOWN, result.signalQuality)
+        assertEquals(null, result.rssiDbm)
+    }
+
+    @Test
+    fun staleHeartbeatClearsStaleFlightTime() {
+        reducer.onFrame(frame(Heartbeat()), 1000L)
+        reducer.onFrame(frame(NamedValueInt(name = "FLIGHT_MS", value = 5000)), 1100L)
+        val result = reducer.tick(1000L + ControllerTelemetryReducer.HEARTBEAT_TIMEOUT_MS + 1L)
+        assertEquals(null, result.flightTimeMs)
+    }
+
 }

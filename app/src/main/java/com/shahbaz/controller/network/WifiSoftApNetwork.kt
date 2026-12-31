@@ -23,12 +23,17 @@ class WifiSoftApNetwork(context: Context, private val listener: Listener) : Clos
     private val connectivity =
         context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val closed = AtomicBoolean(false)
+    private val requestStarted = AtomicBoolean(false)
     @Volatile private var callback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var socket: DatagramSocket? = null
 
     fun request(credentials: WifiCredentials, host: String = DEFAULT_CONTROLLER_ADDRESS, port: Int = DEFAULT_CONTROLLER_PORT) {
         check(!closed.get()) { "Network request is closed" }
-        credentials.validate().getOrElse { throw it }
+        check(requestStarted.compareAndSet(false, true)) { "Wi-Fi network request already started" }
+        credentials.validate().getOrElse {
+            requestStarted.set(false)
+            throw it
+        }
         require(port in 1..65535)
         val address = InetAddress.getByName(host)
         require(address is java.net.Inet4Address) { "Controller address must be IPv4" }
@@ -47,28 +52,39 @@ class WifiSoftApNetwork(context: Context, private val listener: Listener) : Clos
 
         val networkCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                if (closed.get()) return
+                if (closed.get() || socket != null) return
+                val udp = DatagramSocket(null)
                 try {
-                    val udp = DatagramSocket(null)
                     udp.bind(InetSocketAddress(0))
                     // Bind before connect: the UDP socket cannot fall back to cellular/default routing.
                     network.bindSocket(udp)
                     udp.connect(InetSocketAddress(address, port))
-                    socket = udp
+                    synchronized(this@WifiSoftApNetwork) {
+                        if (closed.get() || socket != null) {
+                            udp.close()
+                            return
+                        }
+                        socket = udp
+                    }
                     listener.onSocketReady(udp)
                 } catch (error: Exception) {
-                    listener.onUnavailable("Could not bind UDP to selected Wi-Fi: ${error.message}")
+                    udp.close()
+                    if (!closed.get()) {
+                        listener.onUnavailable("Could not bind UDP to selected Wi-Fi: ${error.message}")
+                    }
                 }
             }
 
             override fun onUnavailable() {
-                listener.onUnavailable("Selected controller Wi-Fi network is unavailable")
+                if (!closed.get()) listener.onUnavailable("Selected controller Wi-Fi network is unavailable")
             }
 
             override fun onLost(network: Network) {
-                socket?.close()
-                socket = null
-                listener.onLost()
+                synchronized(this@WifiSoftApNetwork) {
+                    socket?.close()
+                    socket = null
+                }
+                if (!closed.get()) listener.onLost()
             }
         }
         callback = networkCallback
@@ -82,8 +98,10 @@ class WifiSoftApNetwork(context: Context, private val listener: Listener) : Clos
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        socket?.close()
-        socket = null
+        synchronized(this) {
+            socket?.close()
+            socket = null
+        }
         callback?.let { try { connectivity.unregisterNetworkCallback(it) } catch (_: Exception) { } }
         callback = null
     }
