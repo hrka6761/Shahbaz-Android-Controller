@@ -93,11 +93,34 @@ class ControllerTelemetryReducerTest {
     }
 
     @Test
+    fun reconnectStartsAsObserverAndRequiresANewControlClaim() {
+        reducer.onFrame(frame(Heartbeat()), 1000L)
+        val granted = CommandAck(
+            command = MavEnumValue.fromValue(ControllerTelemetryReducer.CONTROL_CLAIM_COMMAND),
+            result = MavEnumValue.fromValue(ControllerTelemetryReducer.MAV_RESULT_ACCEPTED),
+            targetSystem = ControllerTelemetryReducer.GCS_SYSTEM_ID,
+            targetComponent = ControllerTelemetryReducer.GCS_COMPONENT_ID,
+        )
+        assertEquals(ControlAccess.OWNER, reducer.onFrame(frame(granted), 1100L)!!.controlAccess)
+
+        reducer.reset()
+        assertFalse(ManualControlSafetyPolicy.canTransmit(reducer.current()))
+
+        val afterReconnect = reducer.onFrame(frame(Heartbeat()), 2000L)!!
+        assertEquals(ControlAccess.OBSERVER, afterReconnect.controlAccess)
+        assertFalse(ManualControlSafetyPolicy.canTransmit(afterReconnect))
+
+        assertEquals(ControlAccess.OWNER, reducer.onFrame(frame(granted), 2100L)!!.controlAccess)
+        assertTrue(ManualControlSafetyPolicy.canTransmit(reducer.current()))
+    }
+
+    @Test
     fun staleHeartbeatClearsOwnerAndConnection() {
         reducer.onFrame(frame(Heartbeat()), 1000L)
         val result = reducer.tick(ControllerTelemetryReducer.HEARTBEAT_TIMEOUT_MS + 1001L)
         assertFalse(result.connected)
         assertEquals(ControlAccess.NOT_GRANTED, result.controlAccess)
+        assertEquals(null, result.isArmed)
     } 
     @Test
     fun telemetryCannotEstablishConnectionWithoutFreshHeartbeat() {
