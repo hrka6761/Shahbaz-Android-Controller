@@ -6,6 +6,8 @@ import org.bouncycastle.tls.DTLSTransport
 import org.bouncycastle.tls.PSKTlsClient
 import org.bouncycastle.tls.ProtocolVersion
 import org.bouncycastle.tls.TlsPSKIdentity
+import org.bouncycastle.tls.TlsDHGroupVerifier
+import org.bouncycastle.tls.crypto.DHStandardGroups
 import org.bouncycastle.tls.crypto.impl.bc.BcTlsCrypto
 import com.shahbaz.controller.network.WifiCredentials
 import java.io.Closeable
@@ -38,6 +40,14 @@ object ShahbazDtlsClient {
 
                 override fun getSupportedCipherSuites(): IntArray =
                     intArrayOf(CipherSuite.TLS_DHE_PSK_WITH_AES_128_GCM_SHA256)
+
+                // The firmware configures RFC 3526 MODP group 14 (2048-bit)
+                // for DHE. Reject every other server-supplied DH group.
+                override fun getDHGroupVerifier(): TlsDHGroupVerifier =
+                    TlsDHGroupVerifier { group ->
+                        group.p == DHStandardGroups.rfc3526_2048.p &&
+                            group.g == DHStandardGroups.rfc3526_2048.g
+                    }
             }
 
             val transport = DTLSClientProtocol().connect(tlsClient, socketTransport)
