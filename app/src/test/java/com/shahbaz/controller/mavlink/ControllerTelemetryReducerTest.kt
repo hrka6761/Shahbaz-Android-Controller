@@ -40,6 +40,7 @@ class ControllerTelemetryReducerTest {
 
     @Test
     fun altitudeRejectsNonFiniteValues() {
+        reducer.onFrame(frame(Heartbeat()), 900L)
         assertTrue(reducer.onFrame(frame(Altitude(altitudeRelative = 12.5f)), 1000L)!!
             .relativeAltitudeMeters is com.shahbaz.controller.domain.TelemetrySample.Fresh)
         assertTrue(reducer.onFrame(frame(Altitude(altitudeRelative = Float.NaN)), 1100L)!!
@@ -48,6 +49,7 @@ class ControllerTelemetryReducerTest {
 
     @Test
     fun parsesFlightTimeSignalQualityAndRssi() {
+        reducer.onFrame(frame(Heartbeat()), 900L)
         reducer.onFrame(frame(NamedValueInt(name = "FLIGHT_MS", value = 65_000)), 1000L)
         reducer.onFrame(frame(NamedValueInt(name = "WIFI_QUAL", value = 3)), 1000L)
         val result = reducer.onFrame(frame(NamedValueFloat(name = "WIFI_RSSI", value = -74f)), 1000L)!!
@@ -85,6 +87,7 @@ class ControllerTelemetryReducerTest {
     fun staleLinkMetricsAreClearedEvenWhileHeartbeatRemainsFresh() {
         reducer.onFrame(frame(Heartbeat()), 1000L)
         reducer.onFrame(frame(NamedValueInt(name = "WIFI_QUAL", value = 1)), 1100L)
+        reducer.onFrame(frame(Heartbeat()), 3000L)
         reducer.onFrame(frame(NamedValueFloat(name = "WIFI_RSSI", value = -62f)), 1100L)
         val staleAt = 1100L + ControllerTelemetryReducer.HEARTBEAT_TIMEOUT_MS + 1L
         val result = reducer.tick(staleAt)
