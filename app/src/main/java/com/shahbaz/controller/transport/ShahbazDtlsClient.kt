@@ -5,7 +5,7 @@ import org.bouncycastle.tls.DTLSClientProtocol
 import org.bouncycastle.tls.DTLSTransport
 import org.bouncycastle.tls.PSKTlsClient
 import org.bouncycastle.tls.ProtocolVersion
-import org.bouncycastle.tls.crypto.TlsPSKIdentity
+import org.bouncycastle.tls.TlsPSKIdentity
 import org.bouncycastle.tls.crypto.impl.bc.BcTlsCrypto
 import com.shahbaz.controller.network.WifiCredentials
 import java.io.Closeable
