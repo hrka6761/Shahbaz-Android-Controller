@@ -39,13 +39,14 @@ class ManualControlEvidenceLogger(
         estimate: TimesyncEstimator.Estimate?,
     ) {
         check(probeId >= 0L && appTxUs >= 0L)
+        val clock = clockFieldsForTx(estimate, appTxUs)
         writer.append(
             formatRow(
                 phoneId = phoneId,
                 probeId = probeId,
                 appTxUs = appTxUs,
-                offsetUs = estimate?.fcMinusAppOffsetUs,
-                uncertaintyUs = estimate?.clockUncertaintyUs,
+                offsetUs = clock.first,
+                uncertaintyUs = clock.second,
             ),
         ).append('\n')
         writer.flush()
@@ -63,6 +64,23 @@ class ManualControlEvidenceLogger(
         private const val HEADER =
             "phone_id,probe_id,app_tx_us,fc_minus_app_offset_us,clock_uncertainty_us"
 
+        fun clockFieldsForTx(
+            estimate: TimesyncEstimator.Estimate?,
+            appTxUs: Long,
+        ): Pair<Long?, Long?> {
+            if (estimate == null || appTxUs < 0L ||
+                estimate.sampleTimeNs < 0L ||
+                appTxUs > Long.MAX_VALUE / 1000L) {
+                return null to null
+            }
+            val appTxNs = appTxUs * 1000L
+            if (estimate.sampleTimeNs > appTxNs ||
+                appTxNs - estimate.sampleTimeNs > MAX_TIMESYNC_AGE_NS) {
+                return null to null
+            }
+            return estimate.fcMinusAppOffsetUs to estimate.clockUncertaintyUs
+        }
+
         fun formatRow(
             phoneId: String,
             probeId: Long,
@@ -76,5 +94,7 @@ class ManualControlEvidenceLogger(
             offsetUs?.toString().orEmpty(),
             uncertaintyUs?.toString().orEmpty(),
         ).joinToString(",")
+
+        private const val MAX_TIMESYNC_AGE_NS = 3_000_000_000L
     }
 }

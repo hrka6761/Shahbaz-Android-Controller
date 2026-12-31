@@ -15,6 +15,7 @@ class TimesyncEstimator(
         val fcMinusAppOffsetUs: Long,
         val clockUncertaintyUs: Long,
         val roundTripUs: Long,
+        val sampleTimeNs: Long,
     )
 
     private val pending = ConcurrentHashMap<Long, Long>()
@@ -45,6 +46,7 @@ class TimesyncEstimator(
             fcMinusAppOffsetUs = offsetNs / 1000L,
             clockUncertaintyUs = ceil(rttNs / 2.0 / 1000.0).toLong(),
             roundTripUs = rttNs / 1000L,
+            sampleTimeNs = appReceiveTimeNs,
         )
     }
 

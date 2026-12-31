@@ -23,6 +23,7 @@ class TimesyncEstimatorTest {
         assertEquals(10_000L, estimate?.fcMinusAppOffsetUs)
         assertEquals(2_000L, estimate?.clockUncertaintyUs)
         assertEquals(4_000L, estimate?.roundTripUs)
+        assertEquals(1_004_000_000L, estimate?.sampleTimeNs)
         assertEquals(0, estimator.pendingCount())
     }
 
