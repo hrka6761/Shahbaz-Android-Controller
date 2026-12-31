@@ -87,8 +87,8 @@ class ControllerTelemetryReducerTest {
     fun staleLinkMetricsAreClearedEvenWhileHeartbeatRemainsFresh() {
         reducer.onFrame(frame(Heartbeat()), 1000L)
         reducer.onFrame(frame(NamedValueInt(name = "WIFI_QUAL", value = 1)), 1100L)
-        reducer.onFrame(frame(Heartbeat()), 3000L)
         reducer.onFrame(frame(NamedValueFloat(name = "WIFI_RSSI", value = -62f)), 1100L)
+        reducer.onFrame(frame(Heartbeat()), 3000L)
         val staleAt = 1100L + ControllerTelemetryReducer.HEARTBEAT_TIMEOUT_MS + 1L
         val result = reducer.tick(staleAt)
         assertEquals(SignalQuality.UNKNOWN, result.signalQuality)
