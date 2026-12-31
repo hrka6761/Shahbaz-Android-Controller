@@ -1,0 +1,109 @@
+name: Android CI
+
+on:
+  push:
+    branches:
+      - main
+      - "task/**"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort -V | tail -n 1)"
+          test -x "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
+          # API 37 platform packages include a minor API level (37.0).
+          # AGP compileSdk hash resolution uses android-37, so add that alias.
+          test -d "${ANDROID_HOME}/platforms/android-37.0"
+          ln -sfn android-37.0 "${ANDROID_HOME}/platforms/android-37"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.4.1"
+
+      - name: Build pinned Mbed TLS DTLS 1.2 test server
+        shell: bash
+        run: |
+          set -euo pipefail
+          MbedTLS_SOURCE="$RUNNER_TEMP/mbedtls-3.6.4"
+          MbedTLS_BUILD="$RUNNER_TEMP/mbedtls-build"
+          git clone --depth 1 --branch mbedtls-3.6.4 --recurse-submodules --shallow-submodules \
+            https://github.com/Mbed-TLS/mbedtls.git "$MbedTLS_SOURCE"
+          cmake -S "$MbedTLS_SOURCE" -B "$MbedTLS_BUILD" \
+            -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$MbedTLS_BUILD" --target ssl_server2 --parallel 2
+          SERVER_BIN="$(find "$MbedTLS_BUILD" -type f -name ssl_server2 -perm -111 | head -n 1)"
+          test -x "$SERVER_BIN"
+
+          # Generate a DH PARAMETERS PEM from Mbed TLS's RFC 3526 group-14
+          # constants. The test server must use exactly the same group as ESP.
+          python3 - "$MbedTLS_SOURCE/include/mbedtls/dhm.h" "$RUNNER_TEMP/rfc3526-modp-2048.pem" <<'PY'
+          import base64
+          import pathlib
+          import re
+          import sys
+
+          source = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+          output = pathlib.Path(sys.argv[2])
+          match = re.search(
+              r"#define MBEDTLS_DHM_RFC3526_MODP_2048_P_BIN\s*\{(.*?)\}",
+              source,
+              re.S,
+          )
+          if not match:
+              raise SystemExit("RFC3526 MODP 2048 prime not found in pinned Mbed TLS source")
+          prime = bytes(int(value, 16) for value in re.findall(r"0x([0-9a-fA-F]{2})", match.group(1)))
+          if len(prime) != 256:
+              raise SystemExit(f"Unexpected RFC3526 group-14 prime length: {len(prime)}")
+
+          def der_length(size: int) -> bytes:
+              if size < 128:
+                  return bytes([size])
+              encoded = size.to_bytes((size.bit_length() + 7) // 8, "big")
+              return bytes([0x80 | len(encoded)]) + encoded
+
+          def der_integer(value: bytes) -> bytes:
+              value = value.lstrip(b"\x00") or b"\x00"
+              if value[0] & 0x80:
+                  value = b"\x00" + value
+              return b"\x02" + der_length(len(value)) + value
+
+          body = der_integer(prime) + der_integer(b"\x02")
+          der = b"\x30" + der_length(len(body)) + body
+          encoded = base64.b64encode(der).decode("ascii")
+          lines = "\n".join(encoded[i:i + 64] for i in range(0, len(encoded), 64))
+          output.write_text(
+              "-----BEGIN DH PARAMETERS-----\n" + lines + "\n-----END DH PARAMETERS-----\n",
+              encoding="ascii",
+          )
+          PY
+          echo "SHAHBAZ_MBEDTLS_SERVER=$SERVER_BIN" >> "$GITHUB_ENV"
+          echo "SHAHBAZ_MBEDTLS_DH_PARAMS=$RUNNER_TEMP/rfc3526-modp-2048.pem" >> "$GITHUB_ENV"
+
+      - name: Run unit and DTLS interoperability tests
+        run: gradle --no-daemon :app:testDebugUnitTest
+
+      - name: Assemble debug APK
+        run: gradle --no-daemon :app:assembleDebug
