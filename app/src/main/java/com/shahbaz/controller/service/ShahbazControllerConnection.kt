@@ -14,6 +14,8 @@ import com.shahbaz.controller.mavlink.ControllerTelemetryReducer
 import com.shahbaz.controller.mavlink.MavlinkV2Codec
 import com.shahbaz.controller.mavlink.MavlinkTxSequenceExtender
 import com.shahbaz.controller.mavlink.ManualControlAxes
+import com.shahbaz.controller.mavlink.ManualControlRateGate
+import com.shahbaz.controller.mavlink.ManualControlSafetyPolicy
 import com.shahbaz.controller.mavlink.TimesyncEstimator
 import com.shahbaz.controller.network.WifiCredentials
 import com.shahbaz.controller.network.WifiSoftApNetwork
@@ -54,6 +56,7 @@ class ShahbazControllerConnection(
     private val manualControlRequest = AtomicInteger(0)
     private val manualControlEnabled = AtomicBoolean(false)
     private val manualControlAxes = AtomicReference(ManualControlAxes.NeutralAltitudeHold)
+    private val manualControlRateGate = ManualControlRateGate()
     @Volatile private var session: ShahbazDtlsClient.Session? = null
     @Volatile private var network: WifiSoftApNetwork? = null
     @Volatile private var credentials: WifiCredentials? = null
@@ -140,7 +143,6 @@ class ShahbazControllerConnection(
     private fun communicationLoop(secure: ShahbazDtlsClient.Session) {
         var nextHeartbeatNs = 0L
         var nextTimesyncNs = 0L
-        var nextManualControlNs = 0L
         var nextSnapshotCallbackNs = 0L
         while (running.get() && !Thread.currentThread().isInterrupted) {
             val nowNs = SystemClock.elapsedRealtimeNanos()
@@ -192,14 +194,13 @@ class ShahbazControllerConnection(
             }
             processManualControlRequests(secure, current)
 
-            if (manualControlEnabled.get() && nowNs >= nextManualControlNs) {
-                if (!current.connected || !current.heartbeatValid ||
-                    current.controlAccess != com.shahbaz.controller.domain.ControlAccess.OWNER) {
+            if (manualControlEnabled.get() && manualControlRateGate.isDue(nowNs)) {
+                if (!ManualControlSafetyPolicy.canTransmit(current)) {
                     manualControlEnabled.set(false)
+                    manualControlRateGate.reset()
                     listener.onManualControlState(false, "مالکیت یا Heartbeat معتبر از دست رفت")
                 } else {
                     sendManualControl(secure, manualControlAxes.get())
-                    nextManualControlNs = nowNs + MANUAL_CONTROL_INTERVAL_NS
                 }
             }
         }
@@ -215,9 +216,9 @@ class ShahbazControllerConnection(
     ) {
         when (manualControlRequest.getAndSet(0)) {
             MANUAL_REQUEST_ENABLE -> {
-                if (current.connected && current.heartbeatValid &&
-                    current.controlAccess == com.shahbaz.controller.domain.ControlAccess.OWNER) {
+                if (ManualControlSafetyPolicy.canTransmit(current)) {
                     manualControlAxes.set(ManualControlAxes.NeutralAltitudeHold)
+                    manualControlRateGate.reset()
                     manualControlEnabled.set(true)
                     listener.onManualControlState(true, null)
                 } else {
@@ -227,8 +228,8 @@ class ShahbazControllerConnection(
             }
             MANUAL_REQUEST_DISABLE -> {
                 val wasEnabled = manualControlEnabled.getAndSet(false)
-                if (wasEnabled && current.connected && current.heartbeatValid &&
-                    current.controlAccess == com.shahbaz.controller.domain.ControlAccess.OWNER) {
+                manualControlRateGate.reset()
+                if (wasEnabled && ManualControlSafetyPolicy.canTransmit(current)) {
                     // Neutral axes plus mid-throttle captures the current altitude;
                     // no further periodic packets are sent after this one.
                     sendManualControl(secure, ManualControlAxes.NeutralAltitudeHold)
