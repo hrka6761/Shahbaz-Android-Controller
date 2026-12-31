@@ -27,8 +27,8 @@ class MavlinkV2CodecTest {
         val decoded = codec.decodeDatagram(wire)
         assertEquals(1, decoded.size)
         assertTrue(decoded.single().message is Heartbeat)
-        assertEquals(255u, decoded.single().systemId)
-        assertEquals(190u, decoded.single().componentId)
+        assertEquals(255, decoded.single().systemId.toInt())
+        assertEquals(190, decoded.single().componentId.toInt())
     }
 
     @Test
