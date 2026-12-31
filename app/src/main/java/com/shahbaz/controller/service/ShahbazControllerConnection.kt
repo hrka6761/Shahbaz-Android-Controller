@@ -27,7 +27,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /** A serialized DTLS/MAVLink executor. The client starts in observer mode. */
-class ShahbazControllerConnection(context: Context, private val listener: Listener) : Closeable {
+class ShahbazControllerConnection(
+    context: Context,
+    private val listener: Listener,
+    private val phoneId: String = "A",
+) : Closeable {
     interface Listener {
         fun onSnapshot(snapshot: ControllerSnapshot)
         fun onConnecting()
@@ -53,6 +57,8 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
     @Volatile private var session: ShahbazDtlsClient.Session? = null
     @Volatile private var network: WifiSoftApNetwork? = null
     @Volatile private var credentials: WifiCredentials? = null
+    @Volatile private var evidenceLogger: ManualControlEvidenceLogger? = null
+    @Volatile private var latestClockEstimate: TimesyncEstimator.Estimate? = null
 
     fun connect(
         wifiCredentials: WifiCredentials,
@@ -66,6 +72,8 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
             throw it
         }
         credentials = wifiCredentials
+        evidenceLogger?.close()
+        evidenceLogger = ManualControlEvidenceLogger(appContext, phoneId)
         listener.onConnecting()
         val provider = WifiSoftApNetwork(appContext, object : WifiSoftApNetwork.Listener {
             override fun onSocketReady(socket: DatagramSocket) {
@@ -115,6 +123,10 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
             val secure = ShahbazDtlsClient.connect(activeCredentials, SocketDatagramTransport(socket))
             activeCredentials.wipe()
             credentials = null
+            txSequenceExtender.reset()
+            latestClockEstimate = null
+            manualControlEnabled.set(false)
+            manualControlRequest.set(0)
             session = secure
             listener.onConnected()
             communicationLoop(secure)
@@ -166,7 +178,10 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
                     val estimate = (frame.message as? Timesync)?.takeIf { it.tc1 != 0L }?.let {
                         timesync.observeResponse(it.ts1, it.tc1, receiveNs)
                     }
-                    if (estimate != null) listener.onClockEstimate(estimate)
+                    if (estimate != null) {
+                        latestClockEstimate = estimate
+                        listener.onClockEstimate(estimate)
+                    }
                     reducer.onFrame(frame, receiveMs)
                 }
             }
@@ -231,6 +246,7 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
         val extendedSequence = txSequenceExtender.observe(encoded.sequence)
         val appTxUs = SystemClock.elapsedRealtimeNanos() / 1000L
         secure.send(encoded.bytes)
+        evidenceLogger?.record(extendedSequence, appTxUs, latestClockEstimate)
         listener.onManualControlSent(extendedSequence, appTxUs)
     }
 
@@ -263,6 +279,8 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
         session = null
         network?.close()
         network = null
+        evidenceLogger?.close()
+        evidenceLogger = null
         listener.onDisconnected(reason)
         listener.onSnapshot(reducer.reset())
     }
@@ -276,6 +294,8 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
         session = null
         network?.close()
         network = null
+        evidenceLogger?.close()
+        evidenceLogger = null
         timesync.clear()
         manualControlEnabled.set(false)
         manualControlRequest.set(0)

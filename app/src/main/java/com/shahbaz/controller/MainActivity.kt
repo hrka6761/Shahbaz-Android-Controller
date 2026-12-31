@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity(), ShahbazControllerConnection.Listener {
     private var ssid by mutableStateOf("")
     private var passphrase by mutableStateOf("")
     private var deviceId by mutableStateOf("")
+    private var phoneId by mutableStateOf("A")
     private var controllerAddress by mutableStateOf("192.168.4.1")
 
     private var connection: ShahbazControllerConnection? = null
@@ -96,6 +97,13 @@ class MainActivity : ComponentActivity(), ShahbazControllerConnection.Listener {
                             value = deviceId,
                             onValueChange = { deviceId = it },
                             label = { Text("شناسه دستگاه (Device ID)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = phoneId,
+                            onValueChange = { phoneId = it },
+                            label = { Text("شناسه این گوشی در لاگ (A یا B)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -188,6 +196,7 @@ class MainActivity : ComponentActivity(), ShahbazControllerConnection.Listener {
             passphrase = passphrase,
             deviceId = deviceId,
             host = controllerAddress,
+            phoneId = phoneId,
         )
         val permission = if (Build.VERSION.SDK_INT >= 33) {
             Manifest.permission.NEARBY_WIFI_DEVICES
@@ -216,7 +225,7 @@ class MainActivity : ComponentActivity(), ShahbazControllerConnection.Listener {
         }
 
         try {
-            connection = ShahbazControllerConnection(applicationContext, this).also {
+            connection = ShahbazControllerConnection(applicationContext, this, pending.phoneId).also {
                 it.connect(credentials, pending.host)
             }
             linkStatus = "درخواست اتصال Wi-Fi ارسال شد"
@@ -335,5 +344,6 @@ private fun AxisSlider(
         val passphrase: String,
         val deviceId: String,
         val host: String,
+        val phoneId: String,
     )
 }
