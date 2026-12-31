@@ -31,12 +31,14 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
         fun onClockEstimate(estimate: TimesyncEstimator.Estimate)
     }
 
+    private val appContext = context.applicationContext
     private val executor = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     private val codec = MavlinkV2Codec()
     private val reducer = ControllerTelemetryReducer()
     private val timesync = TimesyncEstimator()
+    private val claimRequested = AtomicBoolean(false)
     @Volatile private var session: ShahbazDtlsClient.Session? = null
     @Volatile private var network: WifiSoftApNetwork? = null
     @Volatile private var credentials: WifiCredentials? = null
@@ -54,7 +56,7 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
         }
         credentials = wifiCredentials
         listener.onConnecting()
-        val provider = WifiSoftApNetwork(context, object : WifiSoftApNetwork.Listener {
+        val provider = WifiSoftApNetwork(appContext, object : WifiSoftApNetwork.Listener {
             override fun onSocketReady(socket: DatagramSocket) {
                 executor.execute { establishDtls(socket) }
             }
@@ -72,18 +74,7 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
 
     /** Explicit user action only: requests MAV_CMD_USER_1 with param1=1. */
     fun requestControl() {
-        executor.execute {
-            val active = session ?: return@execute
-            if (!running.get()) return@execute
-            val claim = CommandLong(
-                targetSystem = 1u,
-                targetComponent = 1u,
-                command = MavEnumValue.fromValue<MavCmd>(ControllerTelemetryReducer.CONTROL_CLAIM_COMMAND),
-                confirmation = 0u,
-                param1 = 1.0f,
-            )
-            active.send(codec.encode(claim))
-        }
+        if (running.get() && session != null) claimRequested.set(true)
     }
 
     private fun establishDtls(socket: DatagramSocket) {
@@ -125,6 +116,17 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
                     secure.send(codec.encode(Timesync(tc1 = 0L, ts1 = nowNs, targetSystem = 1u, targetComponent = 1u)))
                 }
                 nextTimesyncNs = nowNs + TIMESYNC_INTERVAL_NS
+            }
+
+            if (claimRequested.compareAndSet(true, false)) {
+                val claim = CommandLong(
+                    targetSystem = 1u,
+                    targetComponent = 1u,
+                    command = MavEnumValue.fromValue<MavCmd>(ControllerTelemetryReducer.CONTROL_CLAIM_COMMAND),
+                    confirmation = 0u,
+                    param1 = 1.0f,
+                )
+                secure.send(codec.encode(claim))
             }
 
             val datagram = secure.receive(RECEIVE_TIMEOUT_MS)

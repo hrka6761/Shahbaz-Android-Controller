@@ -28,7 +28,7 @@ object ShahbazDtlsClient {
         credentials.validate().getOrElse { throw IOException(it.message, it) }
 
         val identityBytes = ("shahbaz:" + credentials.deviceId).toByteArray(Charsets.US_ASCII)
-        val pskBytes = credentials.passphrase.concatToString().toByteArray(Charsets.US_ASCII)
+        val pskBytes = ByteArray(credentials.passphrase.size) { credentials.passphrase[it].code.toByte() }
         val identity = EphemeralPskIdentity(identityBytes, pskBytes)
         try {
             val crypto = BcTlsCrypto(SecureRandom())
