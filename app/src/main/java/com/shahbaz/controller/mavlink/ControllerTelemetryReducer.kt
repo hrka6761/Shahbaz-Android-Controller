@@ -49,7 +49,12 @@ class ControllerTelemetryReducer(
                 )
             }
             is CommandAck -> {
-                if (message.command.value == CONTROL_CLAIM_COMMAND) {
+                // The firmware sends command acknowledgements to the MAVLink
+                // source IDs of the requesting GCS. Never grant ownership from
+                // an ACK addressed to another system/component or a broadcast.
+                if (message.command.value == CONTROL_CLAIM_COMMAND &&
+                    message.targetSystem.toInt() == GCS_SYSTEM_ID.toInt() &&
+                    message.targetComponent.toInt() == GCS_COMPONENT_ID.toInt()) {
                     snapshot = snapshot.copy(
                         controlAccess = if (message.result.value == MAV_RESULT_ACCEPTED)
                             ControlAccess.OWNER else ControlAccess.OBSERVER,
@@ -159,6 +164,8 @@ class ControllerTelemetryReducer(
     companion object {
         const val CONTROL_CLAIM_COMMAND: UInt = 31_000u
         const val MAV_RESULT_ACCEPTED: UInt = 0u
+        const val GCS_SYSTEM_ID: UByte = 255u
+        const val GCS_COMPONENT_ID: UByte = 190u
         const val HEARTBEAT_TIMEOUT_MS = 3_000L
     }
 }

@@ -3,6 +3,7 @@ package com.shahbaz.controller.mavlink
 import com.divpundir.mavlink.api.MavBitmaskValue
 import com.divpundir.mavlink.api.MavEnumValue
 import com.divpundir.mavlink.definitions.common.Altitude
+import com.divpundir.mavlink.definitions.common.CommandAck
 import com.divpundir.mavlink.definitions.common.NamedValueFloat
 import com.divpundir.mavlink.definitions.common.NamedValueInt
 import com.divpundir.mavlink.definitions.minimal.Heartbeat
@@ -56,6 +57,39 @@ class ControllerTelemetryReducerTest {
         assertEquals(65_000L, result.flightTimeMs)
         assertEquals(SignalQuality.CRITICAL, result.signalQuality)
         assertEquals(-74, result.rssiDbm)
+    }
+
+    @Test
+    fun controlClaimAckGrantsOwnershipOnlyWhenAddressedToThisGcs() {
+        reducer.onFrame(frame(Heartbeat()), 1000L)
+        val wrongTarget = CommandAck(
+            command = MavEnumValue.fromValue(ControllerTelemetryReducer.CONTROL_CLAIM_COMMAND),
+            result = MavEnumValue.fromValue(ControllerTelemetryReducer.MAV_RESULT_ACCEPTED),
+            targetSystem = 42u,
+            targetComponent = 190u,
+        )
+        val ignored = reducer.onFrame(frame(wrongTarget), 1100L)!!
+        assertEquals(ControlAccess.OBSERVER, ignored.controlAccess)
+
+        val correctTarget = wrongTarget.copy(
+            targetSystem = ControllerTelemetryReducer.GCS_SYSTEM_ID,
+            targetComponent = ControllerTelemetryReducer.GCS_COMPONENT_ID,
+        )
+        val accepted = reducer.onFrame(frame(correctTarget), 1200L)!!
+        assertEquals(ControlAccess.OWNER, accepted.controlAccess)
+    }
+
+    @Test
+    fun deniedControlClaimKeepsThePhoneAsObserver() {
+        reducer.onFrame(frame(Heartbeat()), 1000L)
+        val denied = CommandAck(
+            command = MavEnumValue.fromValue(ControllerTelemetryReducer.CONTROL_CLAIM_COMMAND),
+            result = MavEnumValue.fromValue(1u),
+            targetSystem = ControllerTelemetryReducer.GCS_SYSTEM_ID,
+            targetComponent = ControllerTelemetryReducer.GCS_COMPONENT_ID,
+        )
+        val result = reducer.onFrame(frame(denied), 1100L)!!
+        assertEquals(ControlAccess.OBSERVER, result.controlAccess)
     }
 
     @Test
