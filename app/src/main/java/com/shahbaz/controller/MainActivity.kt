@@ -32,6 +32,7 @@ import com.shahbaz.controller.domain.ControllerSnapshot
 import com.shahbaz.controller.network.WifiCredentials
 import com.shahbaz.controller.mavlink.ManualControlAxes
 import com.shahbaz.controller.service.ShahbazControllerConnection
+import com.shahbaz.controller.mavlink.FlightCommandFactory
 import com.shahbaz.controller.ui.ControllerStatusScreen
 
 class MainActivity : ComponentActivity(), ShahbazControllerConnection.Listener {
@@ -44,6 +45,8 @@ class MainActivity : ComponentActivity(), ShahbazControllerConnection.Listener {
     private var manualYaw by mutableStateOf(0f)
     private var manualThrottle by mutableStateOf(0.5f)
     private var manualStatus by mutableStateOf("کنترل دستی خاموش است")
+    private var vehicleCommandStatus by mutableStateOf("هنوز فرمان پروازی ارسال نشده است")
+    private var takeoffAltitudeMeters by mutableStateOf(1.5f)
 
     private var ssid by mutableStateOf("")
     private var passphrase by mutableStateOf("")
@@ -146,6 +149,30 @@ class MainActivity : ComponentActivity(), ShahbazControllerConnection.Listener {
                         }
                         Text(linkStatus, style = MaterialTheme.typography.bodyMedium)
                         Text(clockStatus, style = MaterialTheme.typography.bodySmall)
+                        if (snapshot.connected && snapshot.controlAccess == ControlAccess.OWNER) {
+                            FlightCommandPanel(
+                                isArmed = snapshot.isArmed,
+                                takeoffAltitudeMeters = takeoffAltitudeMeters,
+                                commandStatus = vehicleCommandStatus,
+                                onTakeoffAltitudeChanged = { takeoffAltitudeMeters = it },
+                                onArm = {
+                                    vehicleCommandStatus = if (connection?.requestArm() == true) "درخواست ARM در صف ارسال قرار گرفت" else "درخواست ARM ارسال نشد"
+                                },
+                                onDisarm = {
+                                    vehicleCommandStatus = if (connection?.requestDisarm() == true) "درخواست DISARM در صف ارسال قرار گرفت" else "درخواست DISARM ارسال نشد"
+                                },
+                                onTakeoff = {
+                                    vehicleCommandStatus = try {
+                                        if (connection?.requestTakeoff(takeoffAltitudeMeters) == true) "درخواست برخاست در صف ارسال قرار گرفت" else "درخواست برخاست ارسال نشد"
+                                    } catch (error: IllegalArgumentException) {
+                                        error.message ?: "ارتفاع برخاست نامعتبر است"
+                                    }
+                                },
+                                onLand = {
+                                    vehicleCommandStatus = if (connection?.requestLand() == true) "درخواست فرود در صف ارسال قرار گرفت" else "درخواست فرود ارسال نشد"
+                                },
+                            )
+                        }
                         if (snapshot.connected && snapshot.controlAccess == ControlAccess.OWNER) {
                             ManualControlPanel(
                                 enabled = manualControlEnabled,
@@ -266,6 +293,10 @@ class MainActivity : ComponentActivity(), ShahbazControllerConnection.Listener {
         }
     }
 
+    override fun onVehicleCommandStatus(commandId: Int, accepted: Boolean, detail: String) {
+        runOnUiThread { vehicleCommandStatus = "command=$commandId: $detail" }
+    }
+
     override fun onConnecting() {
         runOnUiThread { linkStatus = "در انتظار اتصال به شبکه کنترلر…" }
     }
@@ -336,6 +367,47 @@ private fun AxisSlider(
     Column {
         Text("$label: ${"%.2f".format(java.util.Locale.ROOT, value)}")
         Slider(value = value, onValueChange = onValueChanged, valueRange = range)
+    }
+}
+
+
+@androidx.compose.runtime.Composable
+private fun FlightCommandPanel(
+    isArmed: Boolean?,
+    takeoffAltitudeMeters: Float,
+    commandStatus: String,
+    onTakeoffAltitudeChanged: (Float) -> Unit,
+    onArm: () -> Unit,
+    onDisarm: () -> Unit,
+    onTakeoff: () -> Unit,
+    onLand: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("فرمان‌های پرواز", style = MaterialTheme.typography.titleMedium)
+        Text("فرمان‌ها فقط با اقدام صریح کاربر و مالکیت کنترل ارسال می‌شوند.", style = MaterialTheme.typography.bodySmall)
+        Text(
+            when (isArmed) {
+                true -> "وضعیت موتورها: Armed"
+                false -> "وضعیت موتورها: Disarmed"
+                null -> "وضعیت موتورها: نامشخص"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Button(onClick = onArm, enabled = isArmed == false, modifier = Modifier.fillMaxWidth()) {
+            Text("ARM")
+        }
+        Button(onClick = onDisarm, enabled = isArmed == true, modifier = Modifier.fillMaxWidth()) {
+            Text("DISARM")
+        }
+        Text("ارتفاع برخاست: ${"%.1f".format(java.util.Locale.ROOT, takeoffAltitudeMeters)} m")
+        Slider(value = takeoffAltitudeMeters, onValueChange = onTakeoffAltitudeChanged, valueRange = 1f..3f, enabled = isArmed == true)
+        Button(onClick = onTakeoff, enabled = isArmed == true, modifier = Modifier.fillMaxWidth()) {
+            Text("برخاست خودکار")
+        }
+        Button(onClick = onLand, enabled = isArmed == true, modifier = Modifier.fillMaxWidth()) {
+            Text("فرود")
+        }
+        Text(commandStatus, style = MaterialTheme.typography.bodySmall)
     }
 }
 

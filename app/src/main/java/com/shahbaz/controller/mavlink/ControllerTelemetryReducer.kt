@@ -44,6 +44,7 @@ class ControllerTelemetryReducer(
                 snapshot = snapshot.copy(
                     connected = true,
                     heartbeatValid = true,
+                    isArmed = (message.baseMode.value.toInt() and MAV_MODE_FLAG_SAFETY_ARMED) != 0,
                     controlAccess = if (snapshot.controlAccess == ControlAccess.OWNER)
                         ControlAccess.OWNER else ControlAccess.OBSERVER,
                 )
@@ -122,6 +123,7 @@ class ControllerTelemetryReducer(
                 rssiDbm = null,
                 flightTimeMs = null,
                 controlAccess = ControlAccess.NOT_GRANTED,
+                isArmed = null,
             )
         } else if (lastLinkMetricsElapsedMs == 0L ||
             nowElapsedMs < lastLinkMetricsElapsedMs ||
@@ -166,6 +168,7 @@ class ControllerTelemetryReducer(
         const val MAV_RESULT_ACCEPTED: UInt = 0u
         const val GCS_SYSTEM_ID: UByte = 255u
         const val GCS_COMPONENT_ID: UByte = 190u
+        const val MAV_MODE_FLAG_SAFETY_ARMED: Int = 128
         const val HEARTBEAT_TIMEOUT_MS = 3_000L
     }
 }

@@ -73,6 +73,14 @@ private fun StatusCard(snapshot: ControllerSnapshot) {
         ) {
             InfoRow("وضعیت ارتباط", connectionLabel(snapshot))
             InfoRow("دسترسی", controlAccessLabel(snapshot.controlAccess))
+            InfoRow(
+                "وضعیت موتورها",
+                when (snapshot.isArmed) {
+                    true -> "Armed"
+                    false -> "Disarmed"
+                    null -> "نامشخص"
+                },
+            )
         }
     }
 }
