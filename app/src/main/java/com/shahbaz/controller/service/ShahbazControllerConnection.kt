@@ -59,7 +59,7 @@ class ShahbazControllerConnection(
     private val manualControlEnabled = AtomicBoolean(false)
     private val manualControlAxes = AtomicReference(ManualControlAxes.NeutralAltitudeHold)
     private val manualControlRateGate = ManualControlRateGate()
-    private val pendingFlightCommand = AtomicReference<CommandLong?>(null)
+    private val pendingFlightCommand = PendingFlightCommandQueue()
     @Volatile private var session: ShahbazDtlsClient.Session? = null
     @Volatile private var network: WifiSoftApNetwork? = null
     @Volatile private var credentials: WifiCredentials? = null
@@ -117,7 +117,7 @@ class ShahbazControllerConnection(
     /** Queues an explicitly user-requested flight command; owner is rechecked on the I/O thread. */
     fun requestFlightCommand(command: CommandLong): Boolean {
         if (!running.get() || session == null) return false
-        return pendingFlightCommand.compareAndSet(null, command)
+        return pendingFlightCommand.enqueue(command)
     }
 
     fun requestArm(): Boolean = requestFlightCommand(FlightCommandFactory.arm())
@@ -186,7 +186,7 @@ class ShahbazControllerConnection(
                 sendMessage(secure, claim)
             }
 
-            val requestedCommand = pendingFlightCommand.getAndSet(null)
+            val requestedCommand = pendingFlightCommand.take()
             if (requestedCommand != null) {
                 val current = reducer.tick(SystemClock.elapsedRealtime())
                 if (ManualControlSafetyPolicy.canTransmit(current)) {
@@ -260,7 +260,7 @@ class ShahbazControllerConnection(
         }
         manualControlEnabled.set(false)
         manualControlRequest.set(0)
-        pendingFlightCommand.set(null)
+        pendingFlightCommand.clear()
         secure.close()
         if (session === secure) session = null
     }
@@ -331,7 +331,7 @@ class ShahbazControllerConnection(
         timesync.clear()
         manualControlEnabled.set(false)
         manualControlRequest.set(0)
-        pendingFlightCommand.set(null)
+        pendingFlightCommand.clear()
         session?.close()
         session = null
         network?.close()
