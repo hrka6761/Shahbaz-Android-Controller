@@ -19,6 +19,13 @@ class ManualControlAxesTest {
         assertEquals(750, message.z.toInt())
         assertEquals(1000, message.r.toInt())
         assertEquals(0, message.buttons.toInt())
+
+        val decoded = MavlinkV2Codec().decodeDatagram(MavlinkV2Codec().encode(message))
+            .single().message as com.divpundir.mavlink.definitions.common.ManualControl
+        assertEquals(-500, decoded.x.toInt())
+        assertEquals(250, decoded.y.toInt())
+        assertEquals(750, decoded.z.toInt())
+        assertEquals(1000, decoded.r.toInt())
     }
 
     @Test

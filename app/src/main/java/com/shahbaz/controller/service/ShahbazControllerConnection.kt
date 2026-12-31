@@ -129,6 +129,7 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
         var nextHeartbeatNs = 0L
         var nextTimesyncNs = 0L
         var nextManualControlNs = 0L
+        var nextSnapshotCallbackNs = 0L
         while (running.get() && !Thread.currentThread().isInterrupted) {
             val nowNs = SystemClock.elapsedRealtimeNanos()
             if (nowNs >= nextHeartbeatNs) {
@@ -166,11 +167,14 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
                         timesync.observeResponse(it.ts1, it.tc1, receiveNs)
                     }
                     if (estimate != null) listener.onClockEstimate(estimate)
-                    reducer.onFrame(frame, receiveMs)?.let(listener::onSnapshot)
+                    reducer.onFrame(frame, receiveMs)
                 }
             }
             val current = reducer.tick(SystemClock.elapsedRealtime())
-            listener.onSnapshot(current)
+            if (nowNs >= nextSnapshotCallbackNs) {
+                listener.onSnapshot(current)
+                nextSnapshotCallbackNs = nowNs + SNAPSHOT_CALLBACK_INTERVAL_NS
+            }
             processManualControlRequests(secure, current)
 
             if (manualControlEnabled.get() && nowNs >= nextManualControlNs) {
@@ -284,6 +288,7 @@ class ShahbazControllerConnection(context: Context, private val listener: Listen
         private const val HEARTBEAT_INTERVAL_NS = 1_000_000_000L
         private const val TIMESYNC_INTERVAL_NS = 1_000_000_000L
         private const val MANUAL_CONTROL_INTERVAL_NS = 50_000_000L
+        private const val SNAPSHOT_CALLBACK_INTERVAL_NS = 100_000_000L
         private const val MANUAL_REQUEST_ENABLE = 1
         private const val MANUAL_REQUEST_DISABLE = 2
         private const val RECEIVE_TIMEOUT_MS = 10
